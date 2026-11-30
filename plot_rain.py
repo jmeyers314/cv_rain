@@ -18,6 +18,10 @@ TIMEOUT = (10, 60)  # (connect, read) seconds
 MAX_ATTEMPTS = 4
 BACKOFF = 5  # seconds, doubled after each failed attempt
 
+# Text sections accumulated by print_section, republished in rain.json so the
+# web page can show the same summary that goes to stdout.
+report_sections = []
+
 
 def fetch_json(url, params, what):
     """GET url and return parsed JSON, retrying on timeouts and server errors."""
@@ -42,6 +46,35 @@ def fetch_json(url, params, what):
                 f"retrying in {delay}s"
             )
             time.sleep(delay)
+
+
+def print_section(label, times, unit, total=None, extra_lines=()):
+    """Print a header covering the full range, then only the rows with rain.
+
+    `times` is a list of (timestamp, mm) pairs spanning the whole period; rows
+    with no precipitation are omitted, so the header carries the full extent.
+    Each section is also recorded in `report_sections` for the web page, so the
+    stdout text and the published text cannot drift apart.
+    """
+    count = f"{len(times)} {unit}" + ("" if len(times) == 1 else "s")
+    span = f"{times[0][0]} - {times[-1][0]}, {count}" if times else "empty"
+    heading = f"{label} ({span})"
+
+    lines = [
+        f"{timestamp}: {mm:.1f} mm ({mm/MM_TO_INCHES:.2f} inches)"
+        for timestamp, mm in times
+        if mm
+    ]
+    if total is None:
+        total = sum(mm for _, mm in times)
+    lines.append(f"Total: {total:.1f} mm ({total/MM_TO_INCHES:.2f} inches)")
+    lines.extend(extra_lines)
+
+    print(f"\n{heading}:")
+    for line in lines:
+        print(f"  {line}")
+
+    report_sections.append({"heading": heading, "lines": lines})
 
 start = datetime(1981, 8, 1)
 stop = datetime.today()
@@ -117,7 +150,6 @@ la_tz = ZoneInfo("America/Los_Angeles")
 current_hour = datetime.now(la_tz).hour
 
 today_total = 0.0
-today_hours = []
 
 for i in range(len(hourly_times)):
     hour_time = hourly_times[i]
@@ -129,21 +161,26 @@ for i in range(len(hourly_times)):
         if hour <= current_hour:
             precip = hourly_precip[i] if hourly_precip[i] is not None else 0.0
             today_total += precip
-            if precip > 0 or len(today_hours) > 0:  # Show all hours once rain starts
-                today_hours.append(f"{hour_time}: {precip:.1f} mm")
 
-if today_total > 0 or len(today_hours) > 0:
+if today_total > 0:
     data[today_str] = today_total
-    print(f"\nToday's hourly data ({today_str}):")
-    for hour_info in today_hours:
-        print(f"  {hour_info}")
-    print(f"  Total so far today: {today_total:.1f} mm ({today_total/MM_TO_INCHES:.2f} inches)")
+
+print_section(
+    "Recent hourly data from forecast API",
+    [(hourly_times[i], hourly_precip[i] or 0.0) for i in range(len(hourly_times))],
+    "hour",
+    extra_lines=[
+        f"Total so far today ({today_str}): "
+        f"{today_total:.1f} mm ({today_total/MM_TO_INCHES:.2f} inches)"
+    ],
+)
 
 print(f"\nTotal data points: {len(data)}")
-print(f"\nRecent daily data from forecast API:")
-for i in range(len(forecast_dates)):
-    precip_inches = forecast_precip[i] / MM_TO_INCHES if forecast_precip[i] else 0.0
-    print(f"  {forecast_dates[i]}: {forecast_precip[i]:.1f} mm ({precip_inches:.2f} inches)")
+print_section(
+    "Recent daily data from forecast API",
+    [(forecast_dates[i], forecast_precip[i] or 0.0) for i in range(len(forecast_dates))],
+    "day",
+)
 
 # Fetch 16-day precipitation forecast
 print("\nFetching 16-day precipitation forecast...")
@@ -160,18 +197,21 @@ forecast_precip_data = fetch_json(
     forecast_url, forecast_precip_params, "16-day forecast"
 )
 
-print("\n16-Day Precipitation Forecast:")
 forecast_days = forecast_precip_data['daily']['time']
 forecast_amounts = forecast_precip_data['daily']['precipitation_sum']
 forecast_total = 0.0
 forecast_cumulative = []  # Store cumulative forecast starting from current total
+# Accumulate over every day, including dry ones, since this feeds the chart.
 for i in range(len(forecast_days)):
-    amount_mm = forecast_amounts[i] if forecast_amounts[i] else 0.0
-    amount_inches = amount_mm / MM_TO_INCHES
-    forecast_total += amount_mm
+    forecast_total += forecast_amounts[i] if forecast_amounts[i] else 0.0
     forecast_cumulative.append(forecast_total)
-    print(f"  {forecast_days[i]}: {amount_mm:.1f} mm ({amount_inches:.2f} inches)")
-print(f"  Total forecast: {forecast_total:.1f} mm ({forecast_total/MM_TO_INCHES:.2f} inches)")
+
+print_section(
+    "16-day precipitation forecast",
+    [(forecast_days[i], forecast_amounts[i] or 0.0) for i in range(len(forecast_days))],
+    "day",
+    total=forecast_total,
+)
 
 # Calculate water years (Aug 1 to Jul 31)
 years = np.arange(
@@ -260,6 +300,17 @@ canvas.print_figure("rain.png", dpi=300)
 # Prepare data for D3.js
 output_data = {
     "title": "Castro Valley, CA\nCumulative Rainfall by Water Year",
+    # Same text summary that went to stdout, for the web page's detail block.
+    # Assembled here because the percentiles aren't known until now.
+    "report": {
+        "generated": datetime.now(la_tz).strftime("%Y-%m-%d %H:%M %Z"),
+        "stats": [
+            f"Season to date (observed): {so_far_this_year/MM_TO_INCHES:.2f} inches",
+            f"Current date percentile: {frac:.0%}",
+            f"End of year percentile: {fracyear:.0%}",
+        ],
+        "sections": report_sections,
+    },
     "stats": {
         "currentDatePercentile": float(frac),
         "endOfYearPercentile": float(fracyear),

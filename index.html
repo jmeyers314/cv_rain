@@ -48,6 +48,37 @@
             height: 800px;
         }
 
+        #detail {
+            margin-top: 15px;
+            padding: 10px;
+            background-color: #f9f9f9;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        #detail summary {
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        #detail .generated {
+            color: #666;
+            font-size: 12px;
+            margin-top: 8px;
+        }
+
+        #detail h3 {
+            font-size: 13px;
+            margin: 14px 0 4px;
+        }
+
+        #detail pre {
+            margin: 0;
+            font-size: 12px;
+            line-height: 1.45;
+            overflow-x: auto;
+        }
+
         .axis-label {
             font-size: 14px;
             fill: #333;
@@ -108,6 +139,10 @@
             </label>
         </div>
         <div id="chart"></div>
+        <details id="detail">
+            <summary>Recent rainfall detail</summary>
+            <div id="detail-body"></div>
+        </details>
     </div>
     <div class="tooltip"></div>
     <script src="main.js"></script>

@@ -1,6 +1,7 @@
 // Load and visualize the rainfall data
 d3.json('rain.json?v=' + Date.now()).then(data => {
     createChart(data, false); // Initially don't include forecast
+    renderReport(data.report); // Once only; createChart is re-run on redraw
 
     // Handle forecast checkbox
     d3.select('#include-forecast').on('change', function() {
@@ -22,6 +23,30 @@ d3.json('rain.json?v=' + Date.now()).then(data => {
 }).catch(error => {
     console.error('Error loading data:', error);
 });
+
+// Render the text summary produced by plot_rain.py into the collapsible block.
+// Values come from the API, so use .text() rather than .html() throughout.
+function renderReport(report) {
+    if (!report) return; // older rain.json without a report; leave the chart alone
+
+    const body = d3.select('#detail-body');
+    body.selectAll('*').remove();
+
+    if (report.stats && report.stats.length > 0) {
+        body.append('pre').text(report.stats.join('\n'));
+    }
+
+    (report.sections || []).forEach(section => {
+        body.append('h3').text(section.heading);
+        body.append('pre').text((section.lines || []).join('\n'));
+    });
+
+    if (report.generated) {
+        body.append('div')
+            .attr('class', 'generated')
+            .text('Data generated ' + report.generated);
+    }
+}
 
 function createChart(data, includeForecast) {
     // Constants
@@ -229,8 +254,18 @@ function createChart(data, includeForecast) {
                 html += `<br/><em>Includes forecast data</em>`;
             }
         } else {
-            // Simple tooltip for legend hover
-            html += `Total: ${totalRainfall.toFixed(2)}" (${yearPercentile}%ile)`;
+            // Legend hover: show the percentile both at the current point in the
+            // season and across the full year, so years are comparable on both.
+            const currentDay = currentStats.dayNumber;
+            if (currentDay !== undefined && currentDay < yearData.data.length) {
+                const atDate = yearData.data[currentDay];
+                const atDatePercentile = getDayPercentile(currentDay, atDate.cumulative);
+                const atDateFormatted = new Date(atDate.date + 'T00:00:00')
+                    .toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                html += `By ${atDateFormatted}: ${atDate.cumulative.toFixed(2)}" `
+                     + `(${atDatePercentile}%ile for this date)<br/>`;
+            }
+            html += `Year total: ${totalRainfall.toFixed(2)}" (${yearPercentile}%ile)`;
             if (yearData.isCurrentYear) {
                 html += `<br/>(${lastDay + 1} days)`;
             }
