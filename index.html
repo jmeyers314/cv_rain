@@ -115,8 +115,17 @@
                 padding: 10px;
             }
 
+            /* main.js draws the mobile SVG 140px taller than the chart area to
+               fit the legend below it, so let this box grow to the SVG's real
+               height instead of pinning it and having the legend overflow. */
             #chart {
-                height: 500px;
+                min-height: 500px;
+                height: auto;
+            }
+
+            /* Avoid the inline-element baseline gap under the SVG. */
+            #chart svg {
+                display: block;
             }
 
             .axis-label {
@@ -126,6 +135,12 @@
             .tooltip {
                 font-size: 11px;
                 padding: 6px;
+            }
+
+            /* Wrap the summary lines rather than making them scroll sideways. */
+            #detail pre {
+                white-space: pre-wrap;
+                word-break: break-word;
             }
         }
     </style>
