@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 import json
+import time
 
 import numpy as np
 import requests
@@ -10,6 +11,37 @@ from zoneinfo import ZoneInfo
 
 # Constants
 MM_TO_INCHES = 25.4
+
+# Open-Meteo request settings. Without an explicit timeout a stalled API hangs
+# the whole run until something upstream gives up.
+TIMEOUT = (10, 60)  # (connect, read) seconds
+MAX_ATTEMPTS = 4
+BACKOFF = 5  # seconds, doubled after each failed attempt
+
+
+def fetch_json(url, params, what):
+    """GET url and return parsed JSON, retrying on timeouts and server errors."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            response = requests.get(url, params=params, timeout=TIMEOUT)
+            if response.status_code != 200:
+                raise requests.exceptions.HTTPError(
+                    f"HTTP {response.status_code}", response=response
+                )
+            return response.json()
+        except (requests.exceptions.RequestException, ValueError) as e:
+            # 4xx (other than 429) means our request is wrong; retrying won't help.
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status is not None and 400 <= status < 500 and status != 429:
+                raise
+            if attempt == MAX_ATTEMPTS:
+                raise
+            delay = BACKOFF * 2 ** (attempt - 1)
+            print(
+                f"  {what}: attempt {attempt}/{MAX_ATTEMPTS} failed ({e}); "
+                f"retrying in {delay}s"
+            )
+            time.sleep(delay)
 
 start = datetime(1981, 8, 1)
 stop = datetime.today()
@@ -31,9 +63,7 @@ params = {
     "precipitation_unit": "mm"
 }
 
-response = requests.get(url, params=params)
-response.raise_for_status()
-api_data = response.json()
+api_data = fetch_json(url, params, "historical archive")
 
 # Build a dictionary mapping date strings to precipitation values
 date_strings = api_data['daily']['time']
@@ -55,9 +85,7 @@ forecast_params = {
     "precipitation_unit": "mm"
 }
 
-forecast_response = requests.get(forecast_url, params=forecast_params)
-forecast_response.raise_for_status()
-forecast_data = forecast_response.json()
+forecast_data = fetch_json(forecast_url, forecast_params, "recent daily")
 
 # Add recent data to the dictionary (will overwrite any overlapping dates)
 forecast_dates = forecast_data['daily']['time']
@@ -77,9 +105,7 @@ hourly_params = {
     "precipitation_unit": "mm"
 }
 
-hourly_response = requests.get(forecast_url, params=hourly_params)
-hourly_response.raise_for_status()
-hourly_data = hourly_response.json()
+hourly_data = fetch_json(forecast_url, hourly_params, "hourly today")
 
 # Calculate today's precipitation from hourly data (only actual observations, not forecasts)
 today_str = stop.strftime("%Y-%m-%d")
@@ -130,9 +156,9 @@ forecast_precip_params = {
     "precipitation_unit": "mm"
 }
 
-forecast_precip_response = requests.get(forecast_url, params=forecast_precip_params)
-forecast_precip_response.raise_for_status()
-forecast_precip_data = forecast_precip_response.json()
+forecast_precip_data = fetch_json(
+    forecast_url, forecast_precip_params, "16-day forecast"
+)
 
 print("\n16-Day Precipitation Forecast:")
 forecast_days = forecast_precip_data['daily']['time']
